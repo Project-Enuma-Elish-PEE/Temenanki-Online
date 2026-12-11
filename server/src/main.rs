@@ -15,23 +15,30 @@
 //!   CHUNK:   u8 11  i32 cx  i32 cz  u16 passo  u16 g
 //!            g*g f32 altura · g*g f32 agua · g*g f32 rio
 //!            g*g u8[3] cor · g*g u8 mascara
+//!   PROPS:   u8 12  i32 cx  i32 cz  u32 qtd
+//!            qtd × (u16 especie, f32 x, f32 z, f32 y, f32 escala, f32 rotacao)
 //!   ERR:     u8 255  u16 tam  bytes
+//!
+//! PROPS vem logo depois de cada CHUNK de passo 1 (mesma área).
 //! ```
 //!
 //! O chunk tem `g = chunk + 1` vértices por lado; nas bordas do mundo o índice
 //! é limitado a `n-1` (o cliente monta a malha do mesmo jeito).
 
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 
-use enki::terrain::World;
+use enki::terrain::scatter::{self, Prop};
+use enki::terrain::{Params, World};
 
 const PROTO: u16 = 1;
 const CMD_REQ: u8 = 1;
 const CMD_QUIT: u8 = 2;
 const MSG_WORLD: u8 = 10;
 const MSG_CHUNK: u8 = 11;
+const MSG_PROPS: u8 = 12;
 const MSG_ERR: u8 = 255;
 
 fn main() {
@@ -39,6 +46,7 @@ fn main() {
     let mut bind = "0.0.0.0".to_string();
     let mut port: u16 = 7777;
     let mut chunk: usize = 64;
+    let mut seed: u32 = 7;
 
     let args: Vec<String> = std::env::args().collect();
     let mut i = 1;
@@ -49,6 +57,8 @@ fn main() {
             "--bind" => bind = v,
             "--port" => port = v.parse().unwrap_or(7777),
             "--chunk" => chunk = v.parse().unwrap_or(64).clamp(8, 512),
+            // mesma seed do mundo, para os props baterem com o props.txt do Enki
+            "--seed" => seed = v.parse().unwrap_or(7),
             "--help" | "-h" => {
                 usage();
                 return;
@@ -75,6 +85,23 @@ fn main() {
         }
     };
     let (sx, sz) = enki::terrain::find_spawn(&world);
+    let cell = world.world / (world.n as f32 - 1.0);
+    let span_m = chunk as f32 * cell;
+    // props calculados uma vez e separados por chunk (a seed identifica o mundo)
+    let mut params = Params::default();
+    params.seed = seed;
+    let props = scatter::scatter(&world, &params);
+    let mut buckets: HashMap<(i32, i32), Vec<Prop>> = HashMap::new();
+    for q in props {
+        let key = ((q.x / span_m).floor() as i32, (q.z / span_m).floor() as i32);
+        buckets.entry(key).or_default().push(q);
+    }
+    eprintln!(
+        "[server] {} props em {} chunks · seed {seed}",
+        buckets.values().map(|v| v.len()).sum::<usize>(),
+        buckets.len()
+    );
+    let buckets = Arc::new(buckets);
     eprintln!(
         "[server] mundo {0}x{0} · {1:.0} m · carregado em {2:.1}s · spawn ({sx:.0}, {sz:.0})",
         world.n,
@@ -94,10 +121,11 @@ fn main() {
         match conn {
             Ok(stream) => {
                 let w = world.clone();
+                let b = buckets.clone();
                 std::thread::spawn(move || {
                     let peer = stream.peer_addr().map(|a| a.to_string()).unwrap_or_default();
                     eprintln!("[server] cliente {peer} conectou");
-                    if let Err(e) = serve(stream, &w, chunk, sx, sz) {
+                    if let Err(e) = serve(stream, &w, &b, chunk, sx, sz) {
                         eprintln!("[server] cliente {peer}: {e}");
                     }
                     eprintln!("[server] cliente {peer} saiu");
@@ -114,7 +142,14 @@ fn usage() {
     );
 }
 
-fn serve(mut s: TcpStream, w: &World, chunk: usize, sx: f32, sz: f32) -> std::io::Result<()> {
+fn serve(
+    mut s: TcpStream,
+    w: &World,
+    props: &HashMap<(i32, i32), Vec<Prop>>,
+    chunk: usize,
+    sx: f32,
+    sz: f32,
+) -> std::io::Result<()> {
     s.set_nodelay(true)?;
     // HELLO
     let mut magic = [0u8; 4];
@@ -160,7 +195,28 @@ fn serve(mut s: TcpStream, w: &World, chunk: usize, sx: f32, sz: f32) -> std::io
                 let cz = i32::from_le_bytes(b[4..8].try_into().unwrap());
                 let step = u16::from_le_bytes(b[8..10].try_into().unwrap()).max(1) as usize;
                 match build_chunk(w, cx, cz, step, chunk, &mut buf) {
-                    Some(()) => s.write_all(&buf)?,
+                    Some(()) => {
+                        s.write_all(&buf)?;
+                        // props da mesma área (só no passo 1, para não duplicar)
+                        if step == 1 {
+                            let empty = Vec::new();
+                            let list = props.get(&(cx, cz)).unwrap_or(&empty);
+                            let mut m = Vec::with_capacity(13 + list.len() * 22);
+                            m.push(MSG_PROPS);
+                            m.extend(cx.to_le_bytes());
+                            m.extend(cz.to_le_bytes());
+                            m.extend((list.len() as u32).to_le_bytes());
+                            for q in list {
+                                m.extend(q.species.to_le_bytes());
+                                m.extend(q.x.to_le_bytes());
+                                m.extend(q.z.to_le_bytes());
+                                m.extend(q.y.to_le_bytes());
+                                m.extend(q.scale.to_le_bytes());
+                                m.extend(q.rot.to_le_bytes());
+                            }
+                            s.write_all(&m)?;
+                        }
+                    }
                     None => {
                         let msg = format!("chunk fora do mundo: ({cx}, {cz}) passo {step}");
                         let mut e = vec![MSG_ERR];
