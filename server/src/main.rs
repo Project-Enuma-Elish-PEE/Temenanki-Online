@@ -138,8 +138,9 @@ fn main() {
 
 fn usage() {
     eprintln!(
-        "uso: temenanki-server --world-file <mundo.bin> [--bind 0.0.0.0] [--port 7777] [--chunk 64]"
+        "uso: temenanki-server --world-file <mundo.bin> [--bind 0.0.0.0] [--port 7777] [--chunk 64] [--seed N]"
     );
+    eprintln!("  --seed N: a seed do mundo; os props são gerados a partir dela (padrão 7)");
 }
 
 fn serve(
