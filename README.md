@@ -1,9 +1,10 @@
 # Temenanki Online
 
-MMO de mundo aberto: o **Enki OWG** gera os mundos, o **Temenanki server**
-transmite o mundo para os clientes, e a interface de teste é o visualizador
-Rust do Enki + um launcher em Java. O projeto Godot fica para os modelos 3D
-da equipe.
+MMO de mundo aberto: o **Enki OWG** gera os mundos (projeto separado, só a
+biblioteca), o **Temenanki server** transmite o mundo para os clientes, e o
+**cliente do jogo é do Temenanki**. O visualizador Rust do Enki e o launcher
+Java são ferramentas de teste; o projeto Godot fica para os modelos 3D da
+equipe.
 
 ## Estrutura
 
@@ -25,7 +26,7 @@ biblioteca do Enki por caminho).
 cd server
 cargo run --release -- --world-file ../enki/cache/world_....bin --port 7777
 
-# 2. o cliente (visualizador do Enki)
+# 2. o cliente do jogo (por enquanto, o visualizador do Enki como teste)
 cd ../enki
 cargo run --release -- run --connect 127.0.0.1:7777 --radius 2 --walk
 
