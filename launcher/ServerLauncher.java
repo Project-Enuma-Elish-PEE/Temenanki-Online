@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Launcher do Temenanki server: escolhe o mundo, a porta e o chunk, inicia o
@@ -103,7 +104,18 @@ public final class ServerLauncher extends JFrame {
     }
 
     private void startServer() {
-        if (isRunning()) return;
+        // um servidor novo mata o atual antes de subir
+        Process old = proc;
+        if (old != null && old.isAlive()) {
+            append("[matando o servidor anterior]");
+            old.destroy();
+            try {
+                if (!old.waitFor(5, TimeUnit.SECONDS)) old.destroyForcibly();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            proc = null;
+        }
         String world = worldFile.getText().trim();
         if (world.isEmpty()) {
             append("escolha um mundo .bin primeiro");
@@ -142,6 +154,7 @@ public final class ServerLauncher extends JFrame {
                     Thread.currentThread().interrupt();
                 }
                 SwingUtilities.invokeLater(() -> {
+                    if (proc != p) return; // já foi trocado por outro servidor
                     append("[servidor terminou]");
                     proc = null;
                     setRunning(false);
@@ -166,7 +179,8 @@ public final class ServerLauncher extends JFrame {
     }
 
     private void setRunning(boolean r) {
-        start.setEnabled(!r);
+        start.setEnabled(true);
+        start.setText(r ? "Reiniciar servidor" : "Iniciar servidor");
         stop.setEnabled(r);
         status.setText(r ? " rodando" : " parado");
     }
