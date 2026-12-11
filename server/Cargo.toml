@@ -1,0 +1,11 @@
+[package]
+name = "temenanki-server"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+# o Enki é a biblioteca de mundo; sem o render 3D
+enki = { path = "../../enki", default-features = false }
+
+[profile.release]
+opt-level = 3
